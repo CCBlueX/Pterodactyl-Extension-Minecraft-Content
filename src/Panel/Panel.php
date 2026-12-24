@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MinecraftContent\Panel;
 
 use Illuminate\Support\Facades\DB;
+use Psr\Http\Message\ResponseInterface;
 use Pterodactyl\Contracts\Backups\InitiatesBackups;
 use Pterodactyl\Contracts\Files\CreatesDirectories;
 use Pterodactyl\Contracts\Files\DecompressesFiles;
@@ -24,6 +25,9 @@ use Pterodactyl\Models\Backup;
 use Pterodactyl\Models\Egg;
 use Pterodactyl\Models\Server;
 use Pterodactyl\Models\User;
+use Pterodactyl\Services\Daemon\DaemonConnection;
+use RuntimeException;
+use Throwable;
 
 /**
  * The only place this extension touches Panel internals. Bound per request, so directory listings are cached.
@@ -50,7 +54,91 @@ final class Panel
 
     public function read(Server $server, string $path, int $maxBytes): ?string
     {
-        return $this->exists($server, $path) ? $this->reader->read($server, $path, $maxBytes) : null;
+        $entry = $this->entry($server, $path);
+
+        if ($entry === null || ! $entry['file'] || $entry['size'] > $maxBytes) {
+            return null;
+        }
+
+        return $this->reader->read($server, $path, $maxBytes);
+    }
+
+    /** Reads at most the first $maxBytes of a file without buffering an oversized file in memory. */
+    public function readHead(Server $server, string $path, int $maxBytes): ?string
+    {
+        $entry = $this->entry($server, $path);
+
+        if ($entry === null || ! $entry['file']) {
+            return null;
+        }
+
+        if ($entry['size'] <= $maxBytes) {
+            return $this->reader->read($server, $path, $maxBytes);
+        }
+
+        $response = DaemonConnection::forNode($server->node)->request('GET', "/api/servers/{$server->uuid}/files/contents", [
+            'query' => ['file' => $path],
+            'stream' => true,
+        ]);
+        $body = $response->toPsrResponse()->getBody();
+        $buffer = '';
+
+        try {
+            while (! $body->eof() && mb_strlen($buffer, '8bit') < $maxBytes) {
+                $chunk = $body->read(min(16384, $maxBytes - mb_strlen($buffer, '8bit')));
+
+                if ($chunk === '') {
+                    break;
+                }
+
+                $buffer .= $chunk;
+            }
+        } finally {
+            $body->close();
+        }
+
+        return $buffer;
+    }
+
+    /** Streams a server file to $local on disk. Returns false when missing or above $maxBytes. */
+    public function download(Server $server, string $path, string $local, int $maxBytes, int $timeout = 30): bool
+    {
+        $entry = $this->entry($server, $path);
+
+        if ($entry === null || ! $entry['file'] || $entry['size'] > $maxBytes) {
+            return false;
+        }
+
+        try {
+            DaemonConnection::forNode($server->node)->request('GET', "/api/servers/{$server->uuid}/files/contents", [
+                'query' => ['file' => $path],
+                'sink' => $local,
+                'timeout' => $timeout,
+                'on_headers' => static function (ResponseInterface $response) use ($maxBytes): void {
+                    if ((int) $response->getHeaderLine('Content-Length') > $maxBytes) {
+                        throw new RuntimeException('The file is larger than the size limit.');
+                    }
+                },
+            ]);
+        } catch (Throwable $exception) {
+            @unlink($local);
+
+            if ($exception instanceof RuntimeException && $exception->getMessage() === 'The file is larger than the size limit.') {
+                return false;
+            }
+
+            throw $exception;
+        }
+
+        clearstatcache(true, $local);
+
+        if (! is_file($local) || (int) filesize($local) > $maxBytes) {
+            @unlink($local);
+
+            return false;
+        }
+
+        return true;
     }
 
     /** @return array<array-key, mixed>|null */

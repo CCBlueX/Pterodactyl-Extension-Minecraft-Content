@@ -143,10 +143,10 @@ final readonly class Installer
      */
     public function updates(Server $server, Platform $platform, ContentType $type): array
     {
-        $items = array_filter($this->installed->all($server)['items'], static fn (array $item): bool => $item['type'] === $type->value);
+        $items = array_filter($this->installed->all($server)['items'], static fn (array $item): bool => ($item['type'] ?? null) === $type->value);
         $updates = [];
 
-        $modrinth = array_filter($items, static fn (array $item): bool => $item['source'] === 'modrinth' && ! empty($item['sha1']));
+        $modrinth = array_filter($items, static fn (array $item): bool => ($item['source'] ?? null) === 'modrinth' && ! empty($item['sha1']));
         $latest = $this->sources->modrinth->updates(array_values(array_column($modrinth, 'sha1')), $type, $platform);
 
         foreach ($modrinth as $item) {

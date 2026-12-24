@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createExtensionTestHost, createTestServer } from '@pterodactyl/sdk/testing';
+import * as api from '../api';
 import ContentScreen from './ContentScreen';
 
 vi.mock('../api', async (importOriginal) => ({
@@ -27,6 +28,7 @@ vi.mock('../api', async (importOriginal) => ({
     getInstalled: vi.fn().mockResolvedValue({
         files: [{ path: 'plugins/LuckPerms.jar', file: 'LuckPerms.jar', size: 1000, modified: null, enabled: true, tracked: true, source: 'modrinth', project: 'Vebnzrzj', version: 'x', name: 'LuckPerms', version_name: '5.5.71', icon: null, url: null }],
     }),
+    scan: vi.fn().mockResolvedValue({ recognised: [], unknown: [], remaining: 0 }),
 }));
 
 let host: ReturnType<typeof createExtensionTestHost> | undefined;
@@ -86,4 +88,25 @@ test('lists installed files as cards on phones', async () => {
     expect(screen.queryByRole('table')).toBeNull();
     expect(within(card).getByRole('switch', { name: 'Enable LuckPerms' })).toBeTruthy();
     expect(within(card).getByRole('button', { name: 'Remove' })).toBeTruthy();
+});
+
+test('stops recognising when remaining stops shrinking', async () => {
+    vi.mocked(api.getInstalled).mockResolvedValueOnce({
+        files: [
+            { path: 'plugins/CustomA.jar', file: 'CustomA.jar', size: 1000, modified: null, enabled: true, tracked: false, source: null, project: null, version: null, name: 'CustomA.jar', version_name: null, icon: null, url: null },
+            { path: 'plugins/CustomB.jar', file: 'CustomB.jar', size: 2000, modified: null, enabled: true, tracked: false, source: null, project: null, version: null, name: 'CustomB.jar', version_name: null, icon: null, url: null },
+        ],
+    });
+    const scanMock = vi.mocked(api.scan);
+    scanMock.mockReset();
+    scanMock
+        .mockResolvedValueOnce({ recognised: ['plugins/CustomA.jar'], unknown: [], remaining: 1 })
+        .mockResolvedValueOnce({ recognised: [], unknown: [], remaining: 1 });
+
+    renderScreen(['ext.minecraft-content.read', 'ext.minecraft-content.install']);
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Installed (2)' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Recognise 2 files' }));
+
+    await waitFor(() => expect(scanMock).toHaveBeenCalledTimes(2));
 });

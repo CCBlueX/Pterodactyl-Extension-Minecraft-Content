@@ -108,7 +108,7 @@ final readonly class Detector
         }
 
         try {
-            $log = $this->panel->read($server, 'logs/latest.log', 4 * 1024 * 1024) ?? '';
+            $log = $this->panel->readHead($server, 'logs/latest.log', 256 * 1024) ?? '';
         } catch (Throwable) {
             $log = '';
         }

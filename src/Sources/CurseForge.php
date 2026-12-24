@@ -207,14 +207,18 @@ final readonly class CurseForge implements Source
      */
     public function projects(array $ids): array
     {
-        if ($ids === []) {
+        $unique = array_values(array_unique($ids));
+
+        if ($unique === []) {
             return [];
         }
 
         $projects = [];
 
-        foreach (Api::post(self::API.'/mods', ['modIds' => array_values(array_unique($ids))], $this->headers())['data'] ?? [] as $mod) {
-            $projects[(string) $mod['id']] = $this->normalizeProject($mod);
+        foreach (array_chunk($unique, 100) as $chunk) {
+            foreach (Api::post(self::API.'/mods', ['modIds' => $chunk], $this->headers())['data'] ?? [] as $mod) {
+                $projects[(string) $mod['id']] = $this->normalizeProject($mod);
+            }
         }
 
         return $projects;
@@ -226,15 +230,20 @@ final readonly class CurseForge implements Source
      */
     public function versionsByFingerprint(array $fingerprints): array
     {
-        if ($fingerprints === []) {
+        $unique = array_values(array_unique($fingerprints));
+
+        if ($unique === []) {
             return [];
         }
 
-        $result = Api::post(self::API.'/fingerprints/'.self::MINECRAFT, ['fingerprints' => $fingerprints], $this->headers());
         $versions = [];
 
-        foreach ($result['data']['exactMatches'] ?? [] as $match) {
-            $versions[(int) $match['file']['fileFingerprint']] = $this->file($match['file']);
+        foreach (array_chunk($unique, 100) as $chunk) {
+            $result = Api::post(self::API.'/fingerprints/'.self::MINECRAFT, ['fingerprints' => $chunk], $this->headers());
+
+            foreach ($result['data']['exactMatches'] ?? [] as $match) {
+                $versions[(int) $match['file']['fileFingerprint']] = $this->file($match['file']);
+            }
         }
 
         return $versions;

@@ -226,11 +226,21 @@ final class Modrinth implements Source
      */
     public function versionsByHash(array $sha1): array
     {
-        if ($sha1 === []) {
+        $unique = array_values(array_unique(array_filter($sha1, static fn (string $hash): bool => $hash !== '')));
+
+        if ($unique === []) {
             return [];
         }
 
-        return array_map($this->version(...), Api::post(self::API.'/version_files', ['hashes' => $sha1, 'algorithm' => 'sha1']));
+        $versions = [];
+
+        foreach (array_chunk($unique, 100) as $chunk) {
+            foreach (Api::post(self::API.'/version_files', ['hashes' => $chunk, 'algorithm' => 'sha1']) as $hash => $version) {
+                $versions[(string) $hash] = $this->version($version);
+            }
+        }
+
+        return $versions;
     }
 
     /**
@@ -239,22 +249,32 @@ final class Modrinth implements Source
      */
     public function updates(array $sha1, ContentType $type, Platform $platform): array
     {
-        if ($sha1 === []) {
+        $unique = array_values(array_unique(array_filter($sha1, static fn (string $hash): bool => $hash !== '')));
+
+        if ($unique === []) {
             return [];
         }
 
-        $body = ['hashes' => $sha1, 'algorithm' => 'sha1'];
+        $base = ['algorithm' => 'sha1'];
         $loaders = $this->loaders($type, $platform);
 
         if ($loaders !== []) {
-            $body['loaders'] = $loaders;
+            $base['loaders'] = $loaders;
         }
 
         if ($platform->minecraft !== null) {
-            $body['game_versions'] = [$platform->minecraft];
+            $base['game_versions'] = [$platform->minecraft];
         }
 
-        return array_map($this->version(...), Api::post(self::API.'/version_files/update', $body));
+        $versions = [];
+
+        foreach (array_chunk($unique, 100) as $chunk) {
+            foreach (Api::post(self::API.'/version_files/update', ['hashes' => $chunk] + $base) as $hash => $version) {
+                $versions[(string) $hash] = $this->version($version);
+            }
+        }
+
+        return $versions;
     }
 
     /**

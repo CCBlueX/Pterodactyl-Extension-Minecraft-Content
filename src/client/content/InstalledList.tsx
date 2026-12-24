@@ -51,20 +51,31 @@ export default function InstalledList({ type }: { type: ContentType }) {
     const scanning = useMutation({
         mutationFn: async () => {
             let recognised = 0;
+            let previousRemaining = Number.POSITIVE_INFINITY;
+            let passes = 0;
             let result;
 
             do {
                 result = await scan(identifier, type);
                 recognised += result.recognised.length;
+                passes++;
+
+                if (result.remaining >= previousRemaining || passes >= 50) {
+                    break;
+                }
+
+                previousRemaining = result.remaining;
             } while (result.remaining > 0);
 
             return recognised;
         },
         onSuccess: (recognised) => {
-            toast.success(recognised > 0 ? `Recognised ${recognised} files.` : 'No more files could be recognised.');
-            refresh();
+            toast.success(recognised > 0 ? `Recognised ${recognised} ${recognised === 1 ? 'file' : 'files'}.` : 'No more files could be recognised.');
         },
         onError,
+        onSettled: () => {
+            void refresh();
+        },
     });
 
     const available = updates.data?.updates ?? {};
